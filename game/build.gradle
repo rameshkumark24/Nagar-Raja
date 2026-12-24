@@ -1,0 +1,9 @@
+// The libGDX screens.
+plugins {
+    id 'java-library'
+}
+
+dependencies {
+    api project(':rules')
+    api "com.badlogicgames.gdx:gdx:$gdxVersion"
+}

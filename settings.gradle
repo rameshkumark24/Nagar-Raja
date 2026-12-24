@@ -1,0 +1,23 @@
+// Nagar Raja: Business Game.
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = 'nagar-raja'
+
+// rules: the game's rules and its save files, in pure Java with no graphics.
+// sim: plays thousands of bot games on the PC. Never shipped.
+// game: the libGDX screens. android: the app that ships.
+include 'rules', 'sim', 'game', 'android'

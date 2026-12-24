@@ -1,0 +1,179 @@
+// The app that ships on Google Play.
+import com.android.build.api.artifact.SingleArtifact
+
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace = 'io.github.rameshkumark24.nagarraja'
+    compileSdk = 36
+
+    defaultConfig {
+        // Permanent after the first upload to Play.
+        applicationId = 'io.github.rameshkumark24.nagarraja'
+        minSdk = 24
+        targetSdk = 36
+        versionCode = 1
+        versionName = '0.1.0'
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
+    }
+
+    sourceSets {
+        main {
+            jniLibs.srcDirs = [layout.buildDirectory.dir('gdx-natives').get().asFile]
+        }
+    }
+
+    buildTypes {
+        debug {
+            // Installs beside the Play version.
+            applicationIdSuffix = '.dev'
+        }
+    }
+
+    lint {
+        abortOnError = true
+    }
+}
+
+configurations {
+    natives
+}
+
+dependencies {
+    implementation project(':game')
+    implementation "com.badlogicgames.gdx:gdx-backend-android:$gdxVersion"
+    natives "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-armeabi-v7a"
+    natives "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-arm64-v8a"
+    natives "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-x86"
+    natives "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-x86_64"
+}
+
+// libGDX ships its native library inside jars, one per CPU type. This unpacks them for the Android build.
+abstract class CopyGdxNatives extends DefaultTask {
+    @InputFiles
+    abstract ConfigurableFileCollection getNativeJars()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDir()
+
+    @javax.inject.Inject
+    abstract FileSystemOperations getFs()
+
+    @javax.inject.Inject
+    abstract ArchiveOperations getArchives()
+
+    @TaskAction
+    void copyNatives() {
+        ['armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'].each { abi ->
+            File jar = nativeJars.files.find { it.name.endsWith("natives-${abi}.jar") }
+            if (jar == null) {
+                throw new GradleException("Missing the libGDX natives for ${abi}")
+            }
+            File target = outputDir.dir(abi).get().asFile
+            fs.sync {
+                from archives.zipTree(jar)
+                into target
+                include '*.so'
+            }
+        }
+    }
+}
+
+def copyGdxNatives = tasks.register('copyGdxNatives', CopyGdxNatives) {
+    nativeJars.from(configurations.natives)
+    outputDir = layout.buildDirectory.dir('gdx-natives')
+}
+
+tasks.matching { it.name ==~ /merge\w*JniLibFolders/ }.configureEach {
+    dependsOn copyGdxNatives
+}
+
+// The build guard. It stops the build if the app could send or copy the player's data, or if it uses a name that
+// belongs to somebody else's game.
+abstract class GuardApp extends DefaultTask {
+    @InputFile
+    abstract RegularFileProperty getManifest()
+
+    @Input
+    abstract SetProperty<String> getLibraries()
+
+    @InputFiles
+    abstract ConfigurableFileCollection getSources()
+
+    @OutputFile
+    abstract RegularFileProperty getReport()
+
+    @TaskAction
+    void guard() {
+        List<String> problems = []
+        def attribute = { Node node, String name ->
+            node.attributes().find { it.key instanceof groovy.namespace.QName && it.key.localPart == name }?.value
+        }
+        Node app = new groovy.xml.XmlParser().parse(manifest.get().asFile)
+
+        // 1. No permissions. AndroidX adds one of its own, which only this app can hold and which allows nothing.
+        String own = app.attribute('package') + '.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
+        app.children().findAll { it instanceof Node && it.name().toString().startsWith('uses-permission') }.each {
+            String name = attribute(it, 'name')
+            if (name != own) {
+                problems << "the app asks for the permission ${name}"
+            }
+        }
+
+        // 2. No copy in the cloud or on another phone.
+        Node application = app.application[0]
+        ['allowBackup': 'false', 'fullBackupContent': 'false', 'dataExtractionRules': '@xml/no_backup'].each { k, v ->
+            if (attribute(application, k) != v) {
+                problems << "${k} must be ${v}, not ${attribute(application, k)}"
+            }
+        }
+
+        // 3. No new library without a decision, because a library can collect data by itself.
+        List<String> known = ['com.badlogicgames.', 'androidx.', 'org.jetbrains', 'org.jspecify:',
+                'com.google.guava:listenablefuture:', 'project ']
+        libraries.get().findAll { library -> !known.any { library.startsWith(it) } }.each {
+            problems << "the library ${it} is new. Add what it collects to the data table first"
+        }
+
+        // 4. No names from the famous game. They are split here so that this file passes too.
+        def names = ~('(?i)mono' + 'poly|\\bchan' + 'ce\\b|community\\s+ch' + 'est|has' + 'bro')
+        sources.files.each { File file ->
+            file.eachLine('UTF-8') { line, number ->
+                if (names.matcher(line).find()) {
+                    problems << "${file.name}:${number} uses a name we must not use"
+                }
+            }
+        }
+
+        if (problems) {
+            throw new GradleException('The build guard found:\n - ' + problems.join('\n - '))
+        }
+        report.get().asFile.text = "ok, ${libraries.get().size()} libraries, ${sources.files.size()} files\n"
+    }
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        String name = variant.name.capitalize()
+        def guard = tasks.register("guard${name}", GuardApp) {
+            manifest = variant.artifacts.get(SingleArtifact.MERGED_MANIFEST.INSTANCE)
+            libraries = variant.runtimeConfiguration.incoming.artifacts.resolvedArtifacts.map { artifacts ->
+                artifacts.collect { it.id.componentIdentifier.displayName } as Set
+            }
+            sources.from(rootProject.fileTree(rootDir) {
+                include '**/src/**/*.java', '**/src/**/*.xml', '**/*.gradle', '**/gradle.properties', '*.md'
+                exclude '**/build/**', 'docs/**'
+            })
+            report = layout.buildDirectory.file("guard/${variant.name}.txt")
+        }
+        tasks.matching { it.name in ["assemble${name}", "bundle${name}", "package${name}"] }.configureEach {
+            dependsOn guard
+        }
+    }
+}

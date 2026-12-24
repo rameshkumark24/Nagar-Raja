@@ -1,0 +1,13 @@
+// Bot games on the PC. Run: gradlew :sim:run --args="10000"
+plugins {
+    id 'java'
+    id 'application'
+}
+
+dependencies {
+    implementation project(':rules')
+}
+
+application {
+    mainClass = 'io.github.rameshkumark24.nagarraja.sim.Simulator'
+}

@@ -1,0 +1,4 @@
+// The rules and the save files: pure Java, so tests and the simulator run without a phone.
+plugins {
+    id 'java-library'
+}

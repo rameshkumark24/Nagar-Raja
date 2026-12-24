@@ -1,0 +1,35 @@
+plugins {
+    id 'com.android.application' version '8.13.2' apply false
+}
+
+subprojects {
+    plugins.withId('java') {
+        tasks.withType(JavaCompile).configureEach {
+            options.encoding = 'UTF-8'
+            options.compilerArgs += ['-Xlint:all,-path,-processing,-options', '-Werror']
+        }
+        // Shipped code compiles against the Java 8 API, so a newer call fails here and not on an old phone.
+        tasks.named('compileJava', JavaCompile) {
+            options.release = 8
+        }
+        dependencies {
+            testImplementation platform('org.junit:junit-bom:5.14.5')
+            testImplementation 'org.junit.jupiter:junit-jupiter'
+            testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+        }
+        tasks.named('test') {
+            useJUnitPlatform()
+            testLogging {
+                events 'failed', 'skipped'
+                exceptionFormat = 'full'
+            }
+            // One line per test class, so a run can be checked at a glance.
+            afterSuite { desc, result ->
+                if (desc.className != null) {
+                    logger.lifecycle("${desc.className.tokenize('.').last()}: ${result.testCount} tests, " +
+                            "${result.failedTestCount} failed, ${result.skippedTestCount} skipped")
+                }
+            }
+        }
+    }
+}
